@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#153b63">
+  <title>Kamera Presensi OSIS</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f2f6fa;color:#172638;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+    .top{background:linear-gradient(120deg,#102e4c,#1d5b8e);color:white;padding:20px}
+    .top h1{font-size:18px;margin:0 0 4px}
+    .top p{font-size:12px;color:#d7e8f5;margin:0}
+    main{max-width:560px;margin:18px auto;padding:0 14px 28px}
+    .card{background:white;border:1px solid #dce5ed;border-radius:18px;padding:16px;box-shadow:0 10px 28px rgba(20,48,76,.08)}
+    .video-wrap{position:relative;aspect-ratio:4/3;background:#0d1b29;border-radius:14px;overflow:hidden;margin:14px 0}
+    video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+    .guide{position:absolute;left:26%;top:12%;width:48%;height:76%;border:2px dashed rgba(255,255,255,.8);border-radius:48% 48% 44% 44%;pointer-events:none}
+    .tag{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.55);color:#fff;border-radius:30px;padding:6px 9px;font-size:11px}
+    .muted{color:#66788a;font-size:13px;line-height:1.5}
+    button{border:0;border-radius:11px;padding:12px 14px;font-weight:750;font-size:13px;cursor:pointer}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .primary{background:#153b63;color:white}
+    .secondary{background:#eaf1f7;color:#153b63}
+    .actions{display:flex;gap:9px;flex-wrap:wrap}
+    .actions button{flex:1}
+    .status{padding:12px;border-radius:11px;background:#f0f4f8;border:1px solid #dce5ed;font-size:13px;line-height:1.5;margin-top:12px}
+    .status.ok{background:#eaf8f1;border-color:#c9ebd9;color:#116343}
+    .status.err{background:#fff0f0;border-color:#f3cccc;color:#9d2929}
+    .status.warn{background:#fff7e8;border-color:#f1dfb8;color:#885707}
+    .note{font-size:11px;color:#7a8998;line-height:1.5;margin-top:14px}
+    .loader{display:inline-block;width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <header class="top">
+    <h1 id="pageTitle">Kamera Presensi OSIS</h1>
+    <p>SMK SORE Tulungagung · Verifikasi wajah</p>
+  </header>
+  <main>
+    <div class="card">
+      <h2 style="font-size:17px;margin:0 0 5px" id="modeTitle">Pemindaian wajah</h2>
+      <p class="muted" id="modeDescription">Izinkan kamera, posisikan satu wajah di tengah, lalu ikuti instruksi kedipan mata.</p>
+      <div class="video-wrap">
+        <video id="video" autoplay muted playsinline></video>
+        <div class="tag">KAMERA DEPAN</div>
+        <div class="guide"></div>
+      </div>
+      <div class="actions">
+        <button class="secondary" id="cameraButton" onclick="startCamera()">Aktifkan Kamera</button>
+        <button class="primary" id="scanButton" onclick="scanFace()" disabled>Mulai Scan</button>
+      </div>
+      <div class="status" id="status">Memuat halaman kamera...</div>
+      <div class="note">Pemrosesan wajah dilakukan pada perangkat ini. Foto/video tidak dikirim ke server. Untuk presensi, aplikasi akan meminta lokasi GPS setelah pemeriksaan kedipan selesai.</div>
+    </div>
+  </main>
+
+<script>
+  const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('mode') === 'enroll' ? 'enroll' : 'attendance';
+  let stream = null;
+  let modelsPromise = null;
+  const $ = id => document.getElementById(id);
+
+  function status(message, type) {
+    $('status').textContent = message;
+    $('status').className = 'status' + (type ? ' ' + type : '');
+  }
+
+  async function ensureModels() {
+    if (!window.faceapi) throw new Error('Library pengenalan wajah gagal dimuat. Periksa koneksi internet dan muat ulang halaman.');
+    if (!modelsPromise) {
+      modelsPromise = Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+      ]);
+    }
+    await modelsPromise;
+  }
+
+  async function startCamera() {
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Browser tidak menyediakan akses kamera. Gunakan Chrome/Safari terbaru melalui HTTPS.');
+      }
+      if (!stream) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+      }
+      $('video').srcObject = stream;
+      await $('video').play();
+      $('scanButton').disabled = false;
+      status('Kamera aktif. Pastikan hanya satu wajah terlihat dan pencahayaan cukup.', 'ok');
+      await ensureModels();
+    } catch (e) {
+      status(e.message, 'err');
+    }
+  }
+
+  function pointDistance(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function eyeAspectRatio(eye) {
+    return (pointDistance(eye[1], eye[5]) + pointDistance(eye[2], eye[4])) /
+      (2 * pointDistance(eye[0], eye[3]));
+  }
+
+  async function getTwoBlinkDescriptor() {
+    let blinks = 0;
+    let wasClosed = false;
+    const started = Date.now();
+
+    while (Date.now() - started < 25000) {
+      const results = await faceapi
+        .detectAllFaces($('video'), new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+        .withFaceLandmarks()
+        .withFaceDescriptors();
+
+      if (results.length > 1) {
+        status('Terdeteksi lebih dari satu wajah. Pastikan hanya anggota yang melakukan scan berada di kamera.', 'warn');
+      } else if (results.length === 1) {
+        const points = results[0].landmarks.positions;
+        const leftEar = eyeAspectRatio(points.slice(36, 42));
+        const rightEar = eyeAspectRatio(points.slice(42, 48));
+        const ear = (leftEar + rightEar) / 2;
+
+        if (ear < 0.20) {
+          wasClosed = true;
+        } else if (wasClosed && ear > 0.23) {
+          blinks++;
+          wasClosed = false;
+        }
+
+        status('Wajah terdeteksi. Kedipkan mata dua kali (' + Math.min(blinks, 2) + '/2).');
+        if (blinks >= 2) return Array.from(results[0].descriptor);
+      } else {
+        status('Wajah belum terdeteksi. Posisikan wajah di tengah kamera.');
+      }
+      await new Promise(resolve => setTimeout(resolve, 140));
+    }
+    throw new Error('Pemeriksaan kedipan mata belum selesai. Silakan ulangi pemindaian.');
+  }
+
+  function getGpsPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('Browser tidak mendukung GPS/lokasi.'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        p => resolve({
+          latitude: p.coords.latitude,
+          longitude: p.coords.longitude,
+          accuracy: p.coords.accuracy
+        }),
+        e => {
+          const messages = {
+            1: 'Izin lokasi ditolak. Aktifkan izin lokasi presisi untuk halaman kamera ini.',
+            2: 'Lokasi tidak ditemukan. Periksa GPS dan koneksi internet.',
+            3: 'Waktu mendapatkan lokasi habis. Coba kembali.'
+          };
+          reject(new Error(messages[e.code] || 'Gagal mendapatkan lokasi GPS.'));
+        },
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+      );
+    });
+  }
+
+  function sendToParent(payload) {
+    if (!window.opener) throw new Error('Jendela utama tidak ditemukan. Tutup halaman ini dan mulai scan dari aplikasi presensi.');
+    window.opener.postMessage(payload, '*');
+    status('Hasil pemindaian dikirim ke aplikasi presensi. Jendela ini akan ditutup.', 'ok');
+    setTimeout(() => window.close(), 700);
+  }
+
+  async function scanFace() {
+    $('scanButton').disabled = true;
+    $('cameraButton').disabled = true;
+    $('scanButton').innerHTML = '<span class="loader"></span>Memindai...';
+    try {
+      await ensureModels();
+      if (!stream) throw new Error('Aktifkan kamera terlebih dahulu.');
+      const descriptor = await getTwoBlinkDescriptor();
+
+      if (mode === 'attendance') {
+        status('Pemeriksaan wajah selesai. Mengambil lokasi GPS...');
+        const gps = await getGpsPosition();
+        sendToParent({
+          type: 'OSIS_FACE_SCAN_RESULT',
+          mode: mode,
+          descriptor: descriptor,
+          latitude: gps.latitude,
+          longitude: gps.longitude,
+          accuracy: gps.accuracy,
+          livenessPassed: true
+        });
+      } else {
+        sendToParent({
+          type: 'OSIS_FACE_SCAN_RESULT',
+          mode: mode,
+          descriptor: descriptor,
+          livenessPassed: true
+        });
+      }
+    } catch (e) {
+      status(e.message, 'err');
+      if (window.opener) {
+        window.opener.postMessage({ type: 'OSIS_FACE_SCAN_ERROR', mode: mode, message: e.message }, '*');
+      }
+      $('scanButton').disabled = false;
+      $('cameraButton').disabled = false;
+      $('scanButton').textContent = 'Coba Scan Lagi';
+    }
+  }
+
+  window.addEventListener('load', () => {
+    if (mode === 'enroll') {
+      $('pageTitle').textContent = 'Pendaftaran Wajah Anggota';
+      $('modeTitle').textContent = 'Pendaftaran template wajah';
+      $('modeDescription').textContent = 'Pastikan anggota yang didaftarkan menyetujui penggunaan biometrik. Posisikan satu wajah di tengah kamera dan kedipkan mata dua kali.';
+    } else {
+      $('pageTitle').textContent = 'Presensi Anggota OSIS';
+      $('modeTitle').textContent = 'Scan wajah untuk presensi';
+      $('modeDescription').textContent = 'Posisikan satu wajah di tengah kamera, kedipkan mata dua kali, lalu izinkan pengambilan lokasi GPS.';
+    }
+    status('Tekan Aktifkan Kamera untuk memulai.');
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+  });
+</script>
+</body>
+</html>
