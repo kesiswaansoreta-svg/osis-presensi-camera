@@ -61,6 +61,7 @@
   const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
   const params = new URLSearchParams(location.search);
   const mode = params.get('mode') === 'enroll' ? 'enroll' : 'attendance';
+  const parentOrigin = params.get('parentOrigin') || '';
   let stream = null;
   let modelsPromise = null;
   const $ = id => document.getElementById(id);
@@ -175,7 +176,10 @@
 
   function sendToParent(payload) {
     if (!window.opener) throw new Error('Jendela utama tidak ditemukan. Tutup halaman ini dan mulai scan dari aplikasi presensi.');
-    window.opener.postMessage(payload, '*');
+    if (!parentOrigin || !/^https:\/\/(script\.google\.com|(?:[a-z0-9-]+\.)?script\.googleusercontent\.com)$/i.test(parentOrigin)) {
+      throw new Error('Asal halaman aplikasi tidak valid. Buka kamera dari tombol di aplikasi presensi.');
+    }
+    window.opener.postMessage(payload, parentOrigin);
     status('Hasil pemindaian dikirim ke aplikasi presensi. Jendela ini akan ditutup.', 'ok');
     setTimeout(() => window.close(), 700);
   }
@@ -211,8 +215,9 @@
       }
     } catch (e) {
       status(e.message, 'err');
-      if (window.opener) {
-        window.opener.postMessage({ type: 'OSIS_FACE_SCAN_ERROR', mode: mode, message: e.message }, '*');
+      if (window.opener && parentOrigin &&
+          /^https:\/\/(script\.google\.com|(?:[a-z0-9-]+\.)?script\.googleusercontent\.com)$/i.test(parentOrigin)) {
+        window.opener.postMessage({ type: 'OSIS_FACE_SCAN_ERROR', mode: mode, message: e.message }, parentOrigin);
       }
       $('scanButton').disabled = false;
       $('cameraButton').disabled = false;
